@@ -1544,29 +1544,46 @@ details p{margin:8px 0 0}
     class PcmPlayer extends AudioWorkletProcessor {
       constructor(){
         super();
-        this.cap = 48000 * 2;             // 2 s de frames
-        this.buf = new Float32Array(this.cap * 2);
-        this.r = 0; this.w = 0; this.n = 0; this.playing = false;
-        this.target = 2880;               // 60 ms de reserva
-        this.max = 12000;                 // acima de 250 ms, descarta o atraso
+        this.C = 48000 * 4;               // 4 s de quadros no anel
+        this.buf = new Float32Array(this.C * 2);
+        this.wp = 0; this.rp = 0;         // escrita (inteira) e leitura (fracionada), em quadros
+        this.playing = false; this.gain = 0;
+        this.base = 5760;                 // 120 ms de reserva mínima
+        this.target = this.base;          // sobe sozinha se a conexão com o ajudante engasgar
+        this.dry = 0; this.ok = 0;
         this.port.onmessage = e => {
-          const d = new Int16Array(e.data), len = this.buf.length;
-          for (let i = 0; i < d.length; i++) { this.buf[this.w] = d[i] / 32768; this.w = (this.w + 1) % len; }
-          this.n += d.length >> 1;
-          if (this.n > this.cap) this.n = this.cap;
-          if (this.n > this.max) { this.r = (this.w - this.target * 2 + len) % len; this.n = this.target; }
+          const d = new Int16Array(e.data), n = d.length >> 1, C = this.C;
+          // o PC nao mandou nada por um instante e voltou logo: foi engasgo, nao silencio do programa. Aumenta a reserva.
+          if (!this.playing && this.started && this.dry > 0 && this.dry < 24000) this.target = Math.min(Math.round(this.target * 1.5), 24000);
+          for (let k = 0; k < n; k++) {
+            const o = (this.wp % C) * 2;
+            this.buf[o] = d[2 * k] / 32768; this.buf[o + 1] = d[2 * k + 1] / 32768;
+            this.wp++;
+          }
+          if (this.wp - this.rp > C - 4800) this.rp = this.wp - this.target;   // anel cheio: descarta o atraso
         };
       }
       process(inputs, outputs){
-        const L = outputs[0][0], R = outputs[0][1] || L, len = this.buf.length;
-        if (!this.playing && this.n >= this.target) this.playing = true;
+        const L = outputs[0][0], R = outputs[0][1] || L, C = this.C;
         for (let f = 0; f < L.length; f++) {
-          if (this.playing && this.n > 0) {
-            L[f] = this.buf[this.r]; R[f] = this.buf[this.r + 1];
-            this.r = (this.r + 2) % len; this.n--;
-          } else { L[f] = 0; R[f] = 0; }
+          let avail = this.wp - this.rp;
+          if (!this.playing) {
+            if (avail >= this.target) { this.playing = true; this.started = true; this.gain = 0; this.dry = 0; }
+            else { this.dry++; L[f] = 0; R[f] = 0; continue; }
+          }
+          if (avail < 2) { this.playing = false; this.ok = 0; L[f] = 0; R[f] = 0; continue; }
+          // lê com um ajuste minúsculo de velocidade (até 0,5%) para acompanhar o relógio do outro PC sem cortar o som
+          let adj = (avail - this.target) / this.target * 0.01;
+          adj = adj > 0.005 ? 0.005 : adj < -0.005 ? -0.005 : adj;
+          const i0 = Math.floor(this.rp), fr = this.rp - i0, a = (i0 % C) * 2, b = ((i0 + 1) % C) * 2;
+          if (this.gain < 1) this.gain = Math.min(1, this.gain + 1 / 240);
+          L[f] = (this.buf[a] + (this.buf[b] - this.buf[a]) * fr) * this.gain;
+          R[f] = (this.buf[a + 1] + (this.buf[b + 1] - this.buf[a + 1]) * fr) * this.gain;
+          this.rp += 1 + adj;
+          // atraso grande demais (mais de 300 ms além da reserva): pula de uma vez
+          if (this.wp - this.rp > this.target + 14400) this.rp = this.wp - this.target;
+          if (++this.ok > 48000 * 90) { this.ok = 0; this.target = Math.max(this.base, Math.round(this.target * 0.85)); }
         }
-        if (this.n === 0) this.playing = false;   // esvaziou: junta reserva de novo
         return true;
       }
     }
