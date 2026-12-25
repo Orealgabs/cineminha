@@ -7,7 +7,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "NTFY-POST-A: $(curl -s -i -m 20 -d 'ola' https://ntfy.sh/sds-teste-claude-1234 | tr '\r\n' ' ' | cut -c1-500)"
-          echo "NTFY-POST-B: $(curl -s -i -m 20 -H 'Origin: http://localhost:8000' -d 'abc.0.1.QUJD' https://ntfy.sh/sdsc15424947666a892ab26c38afc6bf11538dd1fac | tr '\r\n' ' ' | cut -c1-500)"
-          echo "NTFY-JSON: $(curl -s -m 20 https://ntfy.sh/v1/health)"
-          for h in relay.damus.io nos.lol relay.nostr.band; do echo "NOSTR $h: $(curl -s -m 15 -o /dev/null -w '%{http_code}' -H 'Accept: application/nostr+json' https://$h/)"; done
+          t() { echo "T[$1]: $(curl -s -i -m 20 $2 -d "$3" https://ntfy.sh/$1 | tr '\r\n' ' ' | grep -o 'HTTP/2 [0-9]*\|"error":"[a-z ]*"\|"origin":"[a-z]*"' | tr '\n' ' ')"; }
+          H1=$(head -c 20 /dev/urandom | xxd -p)
+          t "sds$H1" "" "a.0.1.QUJD"
+          t "sds$(head -c 20 /dev/urandom | xxd -p)" "-H Origin:http://localhost:8000" "a.0.1.QUJD"
+          t "sds$(head -c 20 /dev/urandom | xxd -p)" "-H Origin:null" "a.0.1.QUJD"
+          t "sds$(head -c 20 /dev/urandom | xxd -p)" "-H Origin:https://orealgabs.github.io" "a.0.1.QUJD"
+          t "sdsabc$(head -c 6 /dev/urandom | xxd -p)" "" "a.0.1.QUJD"
+          t "sds$(head -c 20 /dev/urandom | xxd -p)" "" "$(head -c 3000 /dev/urandom | base64 -w0 | head -c 3000)"
+          t "sds$(head -c 20 /dev/urandom | xxd -p)" "" "plain text"
+          t "sds$(head -c 20 /dev/urandom | xxd -p)" "-H Content-Type:text/plain;charset=UTF-8" "a.0.1.QUJD"
