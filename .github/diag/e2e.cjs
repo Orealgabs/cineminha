@@ -7,7 +7,8 @@ const { chromium } = require("playwright");
   async function page(user){
     const ctx = await b.newContext(); const p = await ctx.newPage();
     p.on("pageerror", e => errs.push(user + ": " + e.message));
-    await p.addInitScript(n => { localStorage.setItem("sessao.nome", n); localStorage.setItem("sessao.audio", "none"); }, user);
+    const MODE = process.env.MODE || "both";
+    await p.addInitScript(([n, mode]) => { if (mode === "ntfy") window.SINAL_BROKERS = []; if (mode === "mqtt") window.SINAL_NTFY = ""; localStorage.setItem("sessao.nome", n); localStorage.setItem("sessao.audio", "none"); }, [user, MODE]);
     await p.goto("http://localhost:8000/index.html"); await p.waitForTimeout(1500); return p;
   }
   for (let round = 1; round <= 3; round++) {
@@ -24,7 +25,7 @@ const { chromium } = require("playwright");
     const vid = await v.$eval("video", x => x.videoWidth + "x" + x.videoHeight + " t=" + x.currentTime.toFixed(1));
     await v.fill("#chatInput", "oi"); await v.press("#chatInput", "Enter"); await host.waitForTimeout(1500);
     const chat = await host.$$eval("#chatList .cm", l => l.map(x => x.textContent.trim().slice(0, 30)));
-    console.log(`RODADA ${round}: sala aberta em ${t1 - t0}ms | amigo ${ok ? "ASSISTINDO" : "FALHOU: " + await v.textContent("#viewStatusB")} em ${Date.now() - t1 - 5500}ms | vídeo ${vid} | conversa ${JSON.stringify(chat)}`);
+    console.log(`[${process.env.MODE || "both"}] RODADA ${round}: sala aberta em ${t1 - t0}ms | amigo ${ok ? "ASSISTINDO" : "FALHOU: " + await v.textContent("#viewStatusB")} em ${Date.now() - t1 - 5500}ms | vídeo ${vid} | conversa ${JSON.stringify(chat)}`);
     await host.context().close(); await v.context().close();
   }
   console.log("ERROS", JSON.stringify(errs)); await b.close(); process.exit(0);

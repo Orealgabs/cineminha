@@ -1192,6 +1192,29 @@ details p{margin:8px 0 0}
   const te = new TextEncoder(), td = new TextDecoder();
   const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
   const sha = s => crypto.subtle.digest("SHA-256", te.encode(s));
+  // Segundo caminho, pela porta 443 (a dos sites): serviço público ntfy.sh. Funciona onde as portas dos outros servidores são bloqueadas.
+  const NTFY = window.SINAL_NTFY === undefined ? "ntfy.sh" : window.SINAL_NTFY; // "" desliga
+  const ntopic = t => "sds" + t.split("/").pop();
+  const b64 = u8 => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+  const unb64 = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+  const nq = new Map(); // destino -> mensagens esperando para sair juntas (o ntfy limita a quantidade de pedidos)
+  function ntfyQueue(dst, msg){
+    if (!NTFY) return;
+    let q = nq.get(dst); if (!q) { q = { items: [], timer: null }; nq.set(dst, q); }
+    q.items.push(msg);
+    if (!q.timer) q.timer = setTimeout(() => { nq.delete(dst); ntfyFlush(dst, q.items); }, 150);
+  }
+  async function ntfyFlush(dst, items){
+    try {
+      const [t, data] = await Promise.all([topicOf(dst), seal(dst, items)]);
+      const txt = b64(data), id = Math.random().toString(36).slice(2, 8), parts = [];
+      for (let i = 0; i < txt.length; i += 3000) parts.push(txt.slice(i, i + 3000)); // o ntfy aceita até ~4 KB por mensagem
+      for (let i = 0; i < parts.length; i++) post(ntopic(t), id + "." + i + "." + parts.length + "." + parts[i], 0);
+    } catch(e) {}
+  }
+  function post(topic, body, tries){
+    fetch("https://" + NTFY + "/" + topic, { method: "POST", body }).then(r => { if (r.status === 429 && tries < 3) setTimeout(() => post(topic, body, tries + 1), 5000 + tries * 3000); }).catch(() => {});
+  }
   const topics = new Map(), keys = new Map();
   const topicOf = id => { if (!topics.has(id)) topics.set(id, sha("sessao-topico:" + id).then(h => "sessaodeserie/v1/" + hex(h).slice(0, 40))); return topics.get(id); };
   const keyOf = id => { if (!keys.has(id)) keys.set(id, sha("sessao-chave:" + id).then(h => crypto.subtle.importKey("raw", h, "AES-GCM", false, ["encrypt", "decrypt"]))); return keys.get(id); };
@@ -1227,22 +1250,50 @@ details p{margin:8px 0 0}
       this.id = new URL(url).searchParams.get("id");
       this._seen = new Set(); this._out = Promise.resolve(); this._inq = Promise.resolve();
       this._heard = new Map(); this._wait = new Map(); this._down = null;
+      this._parts = new Map(); this._nOpen = false; this._nws = null; this._nTimer = null; this._nSince = false;
       ensure();
       topicOf(this.id).then(t => {
         if (this.readyState > 1) return;
         this._topic = t; routes.set(t, this);
         clients.forEach(c => c.connected && c.subscribe(t, { qos: 0 }));
         if (online()) this._up();
+        this._ntfyOpen();
         // nenhum servidor respondeu: avisa o PeerJS que caiu (o app tenta de novo)
         this._fail = setTimeout(() => { if (this.readyState === 0) this.close(); }, 12000);
       });
       // se todos os servidores caírem por um tempo, conta como queda do servidor da sala
       this._watch = setInterval(() => {
         if (this.readyState !== 1) return;
-        if (online()) { this._down = null; return; }
+        if (online() || this._nOpen) { this._down = null; return; }
         if (!this._down) this._down = Date.now();
         else if (Date.now() - this._down > 15000) this.close();
       }, 3000);
+    }
+    _ntfyOpen(){
+      if (!NTFY || this.readyState > 1 || this._nws) return;
+      let ws;
+      try { ws = new RealWS("wss://" + NTFY + "/" + ntopic(this._topic) + "/ws" + (this._nSince ? "?since=30s" : "")); } catch(e) { return this._ntfyRetry(); }
+      this._nws = ws;
+      ws.onopen = () => { this._nOpen = true; this._nSince = true; this._up(); };
+      ws.onmessage = ev => {
+        let d; try { d = JSON.parse(ev.data); } catch(e) { return; }
+        if (d && d.event === "message" && typeof d.message === "string") this._chunk(d.message);
+      };
+      const gone = () => { if (this._nws !== ws) return; this._nws = null; this._nOpen = false; this._ntfyRetry(); };
+      ws.onclose = gone; ws.onerror = gone;
+    }
+    _ntfyRetry(){ clearTimeout(this._nTimer); if (this.readyState <= 1) this._nTimer = setTimeout(() => this._ntfyOpen(), 4000); }
+    _chunk(str){
+      const m = /^([a-z0-9]+)\.(\d+)\.(\d+)\.(.*)$/s.exec(str); if (!m) return;
+      const id = m[1], i = +m[2], n = +m[3];
+      let e = this._parts.get(id); if (!e) { e = { n, got: new Map(), at: Date.now() }; this._parts.set(id, e); }
+      e.got.set(i, m[4]);
+      if (e.got.size >= e.n) {
+        this._parts.delete(id);
+        let txt = ""; for (let k = 0; k < e.n; k++) txt += e.got.get(k) || "";
+        try { this._in(unb64(txt).buffer); } catch(err) {}
+      }
+      this._parts.forEach((v, k) => { if (Date.now() - v.at > 60000) this._parts.delete(k); });
     }
     _up(){
       if (this.readyState !== 0 || !this._topic) return;
@@ -1253,14 +1304,19 @@ details p{margin:8px 0 0}
     _deliver(msg){ if (this.readyState === 1 && this.onmessage) this.onmessage({ data: JSON.stringify(msg) }); }
     _in(buf){
       this._inq = this._inq.then(async () => {
-        let m; try { m = await unseal(this.id, buf); } catch(e) { return; }
+        let all; try { all = await unseal(this.id, buf); } catch(e) { return; }
+        for (const m of [].concat(all)) this._handle(m);
+      });
+    }
+    _handle(m){
+      {
         if (!m || !m.m || this._seen.has(m.m)) return;
         this._seen.add(m.m); if (this._seen.size > 2000) this._seen = new Set([...this._seen].slice(-1000));
         if (m.src) { this._heard.set(m.src, Date.now()); clearTimeout(this._wait.get(m.src)); this._wait.delete(m.src); }
         if (m.type === "KNOCK") { this._send(m.src, { type: "HERE" }); return; }
         if (m.type === "HERE") return;
         this._deliver({ type: m.type, src: m.src, payload: m.payload });
-      });
+      }
     }
     _send(dst, body){
       const msg = Object.assign({ src: this.id, m: Math.random().toString(36).slice(2) + Date.now().toString(36) }, body);
@@ -1268,6 +1324,7 @@ details p{margin:8px 0 0}
         const [t, data] = await Promise.all([topicOf(dst), seal(dst, msg)]);
         (clients || []).forEach(c => { if (c.connected) c.publish(t, data, { qos: 0 }); });
       }).catch(() => {});
+      ntfyQueue(dst, msg);
     }
     send(text){
       if (this.readyState !== 1) return;
@@ -1283,7 +1340,8 @@ details p{margin:8px 0 0}
     close(){
       if (this.readyState > 1) return;
       const was = this.readyState; this.readyState = 3;
-      clearTimeout(this._fail); clearInterval(this._watch); this._wait.forEach(t => clearTimeout(t));
+      clearTimeout(this._fail); clearInterval(this._watch); clearTimeout(this._nTimer); this._wait.forEach(t => clearTimeout(t));
+      if (this._nws) { const w = this._nws; this._nws = null; try { w.close(); } catch(e){} }
       if (this._topic && routes.get(this._topic) === this) { routes.delete(this._topic); (clients || []).forEach(c => c.connected && c.unsubscribe(this._topic)); }
       const cb = this.onclose; if (cb) setTimeout(() => cb({ code: 1000 }), 0);
     }
