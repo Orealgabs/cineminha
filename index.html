@@ -1213,7 +1213,8 @@ details p{margin:8px 0 0}
     } catch(e) {}
   }
   function post(topic, body, tries){
-    fetch("https://" + NTFY + "/" + topic, { method: "POST", body }).then(r => { if (r.status === 429 && tries < 3) setTimeout(() => post(topic, body, tries + 1), 5000 + tries * 3000); }).catch(() => {});
+    // "no-cors": só enviamos, não precisamos ler a resposta (e assim o navegador não barra por CORS)
+    fetch("https://" + NTFY + "/" + topic, { method: "POST", body, mode: "no-cors", keepalive: body.length < 60000 }).catch(() => { if (tries < 2) setTimeout(() => post(topic, body, tries + 1), 3000); });
   }
   const topics = new Map(), keys = new Map();
   const topicOf = id => { if (!topics.has(id)) topics.set(id, sha("sessao-topico:" + id).then(h => "sessaodeserie/v1/" + hex(h).slice(0, 40))); return topics.get(id); };

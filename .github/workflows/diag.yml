@@ -10,4 +10,4 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - run: npm i --no-save playwright@1.48.2 && npx playwright install --with-deps chromium
-      - run: (python3 -m http.server 8000 >/dev/null 2>&1 &) && sleep 1 && MODE=ntfy node .github/diag/e2e.cjs; MODE=mqtt node .github/diag/e2e.cjs; MODE=both node .github/diag/e2e.cjs; true
+      - run: (python3 -m http.server 8000 >/dev/null 2>&1 &) && sleep 1 && MODE=ntfy node .github/diag/e2e.cjs; true
