@@ -1,7 +1,7 @@
 {
   "name": "sessao-de-serie",
   "productName": "Sessão de Série",
-  "version": "2.6.3",
+  "version": "2.7.0",
   "description": "Transmita tela e som para os amigos",
   "main": "main.js",
   "author": "Sessão de Série",
@@ -21,6 +21,7 @@
     "files": [
       "build/icon.ico",
       "main.js",
+      "ntfy.js",
       "page/**",
       "picker-preload.js",
       "picker.html",
