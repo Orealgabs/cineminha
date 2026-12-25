@@ -6,8 +6,8 @@ jobs:
   testar:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 20 }
-      - run: npm i --no-save playwright@1.48.2 && npx playwright install --with-deps chromium
-      - run: (python3 -m http.server 8000 >/dev/null 2>&1 &) && sleep 1 && MODE=ntfy node .github/diag/e2e.cjs; true
+      - run: |
+          echo "NTFY-POST-A: $(curl -s -i -m 20 -d 'ola' https://ntfy.sh/sds-teste-claude-1234 | tr '\r\n' ' ' | cut -c1-500)"
+          echo "NTFY-POST-B: $(curl -s -i -m 20 -H 'Origin: http://localhost:8000' -d 'abc.0.1.QUJD' https://ntfy.sh/sdsc15424947666a892ab26c38afc6bf11538dd1fac | tr '\r\n' ' ' | cut -c1-500)"
+          echo "NTFY-JSON: $(curl -s -m 20 https://ntfy.sh/v1/health)"
+          for h in relay.damus.io nos.lol relay.nostr.band; do echo "NOSTR $h: $(curl -s -m 15 -o /dev/null -w '%{http_code}' -H 'Accept: application/nostr+json' https://$h/)"; done
