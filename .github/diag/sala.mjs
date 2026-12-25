@@ -1,11 +1,16 @@
 // Testa servidores públicos de mensagens (MQTT por WebSocket) como ponto de encontro.
 import mqtt from "mqtt";
 const brokers = [
+  "wss://mqtt.eclipseprojects.io:443/mqtt",
+  "wss://broker.emqx.io:443/mqtt",
+  "wss://broker.hivemq.com:443/mqtt",
+  "wss://test.mosquitto.org:443/mqtt",
+  "wss://broker.mqttdashboard.com:8884/mqtt",
+  "wss://public.mqtthq.com:443/mqtt",
+  "wss://mqtt.flespi.io:443",
   "wss://broker.emqx.io:8084/mqtt",
   "wss://broker.hivemq.com:8884/mqtt",
   "wss://test.mosquitto.org:8081/mqtt",
-  "wss://mqtt.eclipseprojects.io:443/mqtt",
-  "wss://public.mqtthq.com:8084/mqtt",
 ];
 async function test(url){
   const t0 = Date.now(); const topic = "sessaodeserie/diag/" + Math.random().toString(36).slice(2);
