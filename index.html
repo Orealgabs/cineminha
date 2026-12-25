@@ -1193,13 +1193,14 @@ details p{margin:8px 0 0}
   const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
   const sha = s => crypto.subtle.digest("SHA-256", te.encode(s));
   // Segundo caminho, pela porta 443 (a dos sites): serviço público ntfy.sh. Funciona onde as portas dos outros servidores são bloqueadas.
-  const NTFY = window.SINAL_NTFY === undefined ? "ntfy.sh" : window.SINAL_NTFY; // "" desliga
+  // Só dentro do app: o ntfy.sh recusa pedidos que vêm de páginas da web, então quem faz o envio é o próprio app.
+  const NT = window.SINAL_NTFY_BRIDGE || (window.sessaoApp && window.sessaoApp.ntfy) || null;
   const ntopic = t => "sds" + t.split("/").pop();
   const b64 = u8 => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
   const unb64 = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
   const nq = new Map(); // destino -> mensagens esperando para sair juntas (o ntfy limita a quantidade de pedidos)
   function ntfyQueue(dst, msg){
-    if (!NTFY) return;
+    if (!NT) return;
     let q = nq.get(dst); if (!q) { q = { items: [], timer: null }; nq.set(dst, q); }
     q.items.push(msg);
     if (!q.timer) q.timer = setTimeout(() => { nq.delete(dst); ntfyFlush(dst, q.items); }, 150);
@@ -1209,13 +1210,10 @@ details p{margin:8px 0 0}
       const [t, data] = await Promise.all([topicOf(dst), seal(dst, items)]);
       const txt = b64(data), id = Math.random().toString(36).slice(2, 8), parts = [];
       for (let i = 0; i < txt.length; i += 3000) parts.push(txt.slice(i, i + 3000)); // o ntfy aceita até ~4 KB por mensagem
-      for (let i = 0; i < parts.length; i++) post(ntopic(t), id + "." + i + "." + parts.length + "." + parts[i], 0);
+      for (let i = 0; i < parts.length; i++) post(ntopic(t), id + "." + i + "." + parts.length + "." + parts[i]);
     } catch(e) {}
   }
-  function post(topic, body, tries){
-    // "no-cors": só enviamos, não precisamos ler a resposta (e assim o navegador não barra por CORS)
-    fetch("https://" + NTFY + "/" + topic, { method: "POST", body, mode: "no-cors", keepalive: body.length < 60000 }).catch(() => { if (tries < 2) setTimeout(() => post(topic, body, tries + 1), 3000); });
-  }
+  function post(topic, body){ try { NT.pub(topic, body); } catch(e){} }
   const topics = new Map(), keys = new Map();
   const topicOf = id => { if (!topics.has(id)) topics.set(id, sha("sessao-topico:" + id).then(h => "sessaodeserie/v1/" + hex(h).slice(0, 40))); return topics.get(id); };
   const keyOf = id => { if (!keys.has(id)) keys.set(id, sha("sessao-chave:" + id).then(h => crypto.subtle.importKey("raw", h, "AES-GCM", false, ["encrypt", "decrypt"]))); return keys.get(id); };
@@ -1251,7 +1249,7 @@ details p{margin:8px 0 0}
       this.id = new URL(url).searchParams.get("id");
       this._seen = new Set(); this._out = Promise.resolve(); this._inq = Promise.resolve();
       this._heard = new Map(); this._wait = new Map(); this._down = null;
-      this._parts = new Map(); this._nOpen = false; this._nws = null; this._nTimer = null; this._nSince = false;
+      this._parts = new Map(); this._nOpen = false; this._nUnsub = null;
       ensure();
       topicOf(this.id).then(t => {
         if (this.readyState > 1) return;
@@ -1271,19 +1269,16 @@ details p{margin:8px 0 0}
       }, 3000);
     }
     _ntfyOpen(){
-      if (!NTFY || this.readyState > 1 || this._nws) return;
-      let ws;
-      try { ws = new RealWS("wss://" + NTFY + "/" + ntopic(this._topic) + "/ws" + (this._nSince ? "?since=30s" : "")); } catch(e) { return this._ntfyRetry(); }
-      this._nws = ws;
-      ws.onopen = () => { this._nOpen = true; this._nSince = true; this._up(); };
-      ws.onmessage = ev => {
-        let d; try { d = JSON.parse(ev.data); } catch(e) { return; }
-        if (d && d.event === "message" && typeof d.message === "string") this._chunk(d.message);
-      };
-      const gone = () => { if (this._nws !== ws) return; this._nws = null; this._nOpen = false; this._ntfyRetry(); };
-      ws.onclose = gone; ws.onerror = gone;
+      if (!NT || this.readyState > 1 || this._nUnsub) return;
+      try {
+        this._nUnsub = NT.sub(ntopic(this._topic), ev => {
+          if (!ev) return;
+          if (ev.open === true) { this._nOpen = true; this._up(); }
+          else if (ev.open === false) this._nOpen = false;
+          else if (typeof ev.message === "string") this._chunk(ev.message);
+        });
+      } catch(e) {}
     }
-    _ntfyRetry(){ clearTimeout(this._nTimer); if (this.readyState <= 1) this._nTimer = setTimeout(() => this._ntfyOpen(), 4000); }
     _chunk(str){
       const m = /^([a-z0-9]+)\.(\d+)\.(\d+)\.(.*)$/s.exec(str); if (!m) return;
       const id = m[1], i = +m[2], n = +m[3];
@@ -1341,8 +1336,8 @@ details p{margin:8px 0 0}
     close(){
       if (this.readyState > 1) return;
       const was = this.readyState; this.readyState = 3;
-      clearTimeout(this._fail); clearInterval(this._watch); clearTimeout(this._nTimer); this._wait.forEach(t => clearTimeout(t));
-      if (this._nws) { const w = this._nws; this._nws = null; try { w.close(); } catch(e){} }
+      clearTimeout(this._fail); clearInterval(this._watch); this._wait.forEach(t => clearTimeout(t));
+      if (this._nUnsub) { const u = this._nUnsub; this._nUnsub = null; try { u(); } catch(e){} }
       if (this._topic && routes.get(this._topic) === this) { routes.delete(this._topic); (clients || []).forEach(c => c.connected && c.unsubscribe(this._topic)); }
       const cb = this.onclose; if (cb) setTimeout(() => cb({ code: 1000 }), 0);
     }

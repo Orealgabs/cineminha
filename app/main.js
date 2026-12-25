@@ -191,6 +191,11 @@ ipcMain.on("setup-save", (e, raw) => {
   loadPage();
 });
 ipcMain.on("setup-cancel", () => loadPage());
+// ponte para o ntfy.sh (caminho extra pela porta 443)
+const ntfy = require("./ntfy");
+ipcMain.handle("ntfy-pub", (e, topic, body) => /^[A-Za-z0-9_-]{1,64}$/.test(String(topic)) ? ntfy.publish(topic, body) : 0);
+ipcMain.on("ntfy-sub", (e, topic) => { if (/^[A-Za-z0-9_-]{1,64}$/.test(String(topic))) ntfy.subscribe(topic, ev => { try { e.sender.send("ntfy-evt", topic, ev); } catch (err) {} }); });
+ipcMain.on("ntfy-unsub", (e, topic) => ntfy.unsubscribe(String(topic)));
 ipcMain.on("get-site", e => { e.returnValue = readCfg().site || ""; });
 ipcMain.on("last-source", e => { e.returnValue = lastSource; });
 function openSetup() {

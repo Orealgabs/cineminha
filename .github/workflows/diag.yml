@@ -6,14 +6,9 @@ jobs:
   testar:
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          t() { echo "T[$1]: $(curl -s -i -m 20 $2 -d "$3" https://ntfy.sh/$1 | tr '\r\n' ' ' | grep -o 'HTTP/2 [0-9]*\|"error":"[a-z ]*"\|"origin":"[a-z]*"' | tr '\n' ' ')"; }
-          H1=$(head -c 20 /dev/urandom | xxd -p)
-          t "sds$H1" "" "a.0.1.QUJD"
-          t "sds$(head -c 20 /dev/urandom | xxd -p)" "-H Origin:http://localhost:8000" "a.0.1.QUJD"
-          t "sds$(head -c 20 /dev/urandom | xxd -p)" "-H Origin:null" "a.0.1.QUJD"
-          t "sds$(head -c 20 /dev/urandom | xxd -p)" "-H Origin:https://orealgabs.github.io" "a.0.1.QUJD"
-          t "sdsabc$(head -c 6 /dev/urandom | xxd -p)" "" "a.0.1.QUJD"
-          t "sds$(head -c 20 /dev/urandom | xxd -p)" "" "$(head -c 3000 /dev/urandom | base64 -w0 | head -c 3000)"
-          t "sds$(head -c 20 /dev/urandom | xxd -p)" "" "plain text"
-          t "sds$(head -c 20 /dev/urandom | xxd -p)" "-H Content-Type:text/plain;charset=UTF-8" "a.0.1.QUJD"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: node .github/diag/ntfy-test.js
+      - run: npm i --no-save playwright@1.48.2 && npx playwright install --with-deps chromium
+      - run: (python3 -m http.server 8000 >/dev/null 2>&1 &) && sleep 1 && MODE=mqtt node .github/diag/e2e.cjs; MODE=both node .github/diag/e2e.cjs; true
